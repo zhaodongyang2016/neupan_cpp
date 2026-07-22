@@ -6,8 +6,8 @@ English version [Readme](https://github.com/zhangkaiyuan007/neupan_cpp/blob/main
 不依赖 cvxpy**,因此能塞进 NUC 且与机器人其余的自治栈共存。它包含一个独立核心库
 (`libneupan`)和一个 ROS 2 节点(`neupan_cpp_ros`)。
 
-> 差速 (矩形机器人 + 全局路径参考) 已实现并在仿真中验证。
-> 接下来将首先完成全向适配。见 [项目状态与路线图](#项目状态与路线图)。
+> 差速已完成仿真验证；核心规划器和 ROS 2 指令接口现已支持 Ackermann
+> 单轨运动学。
 
 <p align="center">
   <a href="https://b23.tv/tUGI5hV">
@@ -20,7 +20,7 @@ English version [Readme](https://github.com/zhangkaiyuan007/neupan_cpp/blob/main
 
 依赖:Eigen 3.4、[osqp](https://github.com/osqp/osqp) +
 [osqp-eigen](https://github.com/robotology/osqp-eigen)、yaml-cpp、GTest(测试用)、
-以及 ROS 2 Humble。
+ROS 2 Humble，以及 ROS 封装使用的 `ackermann_msgs`。
 
 ```bash
 # osqp
@@ -75,11 +75,48 @@ ros2 launch neupan_cpp_ros neupan.launch.py
 | 输入 | `/initial_path` | `nav_msgs/Path`(全局参考线) |
 | 输入 | `/neupan_goal` | `geometry_msgs/PoseStamped`(直线参考) |
 | 输出 | `/neupan_cmd_vel` | `geometry_msgs/Twist` |
+| 输出 | `/neupan_cmd_ackermann` | `ackermann_msgs/AckermannDriveStamped`（仅 Ackermann） |
 | 输出 | `/neupan_plan`、`/neupan_initial_path`、`/dune_point_markers` … | 可视化 |
 
 规划器配置是**与上游兼容**的 `planner.yaml`(键名与原版 NeuPAN 一致)。主要调参:
 `collision_threshold`(硬急停距离)、`adjust.d_max` / `d_min`(贴障碍多近)、`ref_speed`、
 `max_speed`。
+
+Ackermann 底盘可从 `neupan_cpp_ros/config/planner_acker.yaml` 开始配置：
+`robot.max_speed` 表示 `[线速度, 转向角]`，`robot.max_acce` 表示
+`[线加速度, 转向角速度]`，并且必须设置正数 `robot.wheelbase`。兼容的
+`Twist` 输出按 `angular.z = v * tan(转向角) / wheelbase` 换算；原生
+Ackermann 话题直接保留规划器输出的转向角。
+随仓库提供的 `libneupan/models/acker_default.bin` 对应示例尺寸
+（`length=4.6`、`width=1.6`、`wheelbase=3.0`）；车体尺寸不同必须重新训练并导出
+DUNE 模型。
+
+```bash
+ros2 launch neupan_cpp_ros neupan.launch.py \
+  config_file:=/path/to/planner_acker.yaml \
+  dune_checkpoint:=/path/to/acker_default.bin
+```
+
+### 通过 pybind11 使用 IR-SIM 验证 Ackermann
+
+在运行 IR-SIM 的同一个环境中构建可选 Python 模块：
+
+```bash
+cmake -S libneupan -B libneupan/build-python \
+  -DNEUPAN_BUILD_PYTHON=ON -DNEUPAN_BUILD_TESTS=ON \
+  -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+cmake --build libneupan/build-python --config Release --parallel
+```
+
+使用原版走廊/Ackermann 场景运行 C++ 规划器，或者顺序运行 Python/C++ 闭环并输出 JSON：
+
+```bash
+python examples/irsim_ackermann.py --backend cpp \
+  --cpp-module-dir libneupan/build-python/python/Release --display
+python examples/irsim_ackermann.py --backend both \
+  --cpp-module-dir libneupan/build-python/python/Release \
+  --output irsim_ackermann_report.json
+```
 
 ### 一个参考全局规划器(可选)
 
@@ -144,14 +181,16 @@ DUNE 特意用 **float32** 运行以在数值上对齐 PyTorch。
 
 ## 项目状态与路线图
 
-**已实现并测试(Gazebo 差速仿真):**
+**已实现并提供单元测试:**
 - 差速、矩形机器人、直线(`line`)参考
+- Ackermann 单轨动力学、约束、名义轨迹外推、YAML 配置和 ROS 2 原生指令输出
 - DUNE + NRMP + PAN,OSQP 求解
 - ROS 2(Humble)节点,话题与上游 `neupan_ros` 兼容
 - 一个参考全局规划器( A\* → `/initial_path`)
 
 **路线图(TODO):**
-- [ ] 其他运动学适配
+- [ ] 全向运动学适配
+- [ ] Ackermann Gazebo 闭环验证以及 Dubins/Reeds-Shepp 参考线生成
 - [ ] 待定
 
 ## 架构
