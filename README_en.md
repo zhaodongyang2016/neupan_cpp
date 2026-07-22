@@ -6,8 +6,8 @@ Original Chinese [Readme](https://github.com/zhangkaiyuan007/neupan_cpp/blob/mai
 
 This repo consists of a standalone core library (`libneupan`) and a ROS 2 node (`neupan_cpp_ros`).
 
-> Differential drive (rectangular robot + global path reference) has been implemented and validated in simulation.
-> Omnidirectional drive adaptation is up next. See [Project Status and Roadmap](https://github.com/zhangkaiyuan007/neupan_cpp/blob/main/README_en.md#project-status-and-roadmap).
+> Differential drive is validated in simulation. Ackermann bicycle-model
+> kinematics are supported in the core planner and ROS 2 command interface.
 
 <p align="center">
   <a href="https://b23.tv/tUGI5hV">
@@ -18,7 +18,7 @@ This repo consists of a standalone core library (`libneupan`) and a ROS 2 node (
 
 ## Quick start
 
-Dependencies: Eigen 3.4, [osqp](https://github.com/osqp/osqp) + [osqp-eigen](https://github.com/robotology/osqp-eigen), yaml-cpp, GTest (for test), and ROS 2 Humble.
+Dependencies: Eigen 3.4, [osqp](https://github.com/osqp/osqp) + [osqp-eigen](https://github.com/robotology/osqp-eigen), yaml-cpp, GTest (for test), ROS 2 Humble, and `ackermann_msgs` for the ROS wrapper.
 
 ```bash
 # osqp
@@ -73,9 +73,48 @@ ros2 launch neupan_cpp_ros neupan.launch.py
 | Input     | `/initial_path`                                              | `nav_msgs/Path` (Global reference line)               |
 | Input     | `/neupan_goal`                                               | `geometry_msgs/PoseStamped` (Straight line reference) |
 | Output    | `/neupan_cmd_vel`                                            | `geometry_msgs/Twist`                                 |
+| Output    | `/neupan_cmd_ackermann`                                      | `ackermann_msgs/AckermannDriveStamped` (Ackermann only) |
 | Output    | `/neupan_plan`, `/neupan_initial_path`, `/dune_point_markers` … | Visualization                                         |
 
 The planner configuration uses `planner.yaml`, which is **fully compatible with the upstream version** (key names match original NeuPAN). 
+
+For Ackermann robots, start from `neupan_cpp_ros/config/planner_acker.yaml`.
+`robot.max_speed` is `[linear_speed, steering_angle]`, `robot.max_acce` is
+`[linear_acceleration, steering_rate]`, and a positive `robot.wheelbase` is
+required. The compatibility `Twist` output converts steering angle to yaw rate
+with `angular.z = v * tan(steering_angle) / wheelbase`; the native Ackermann
+topic retains the steering angle directly.
+The bundled `libneupan/models/acker_default.bin` matches the example footprint
+(`length=4.6`, `width=1.6`, `wheelbase=3.0`). Train and export another DUNE
+model when using different body dimensions.
+
+```bash
+ros2 launch neupan_cpp_ros neupan.launch.py \
+  config_file:=/path/to/planner_acker.yaml \
+  dune_checkpoint:=/path/to/acker_default.bin
+```
+
+### IR-SIM Ackermann validation through pybind11
+
+Build the optional Python module in the same environment that runs IR-SIM:
+
+```bash
+cmake -S libneupan -B libneupan/build-python \
+  -DNEUPAN_BUILD_PYTHON=ON -DNEUPAN_BUILD_TESTS=ON \
+  -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+cmake --build libneupan/build-python --config Release --parallel
+```
+
+Then run the original corridor/Ackermann world with the optimized C++ planner,
+or execute sequential Python/C++ closed-loop episodes and write a JSON report:
+
+```bash
+python examples/irsim_ackermann.py --backend cpp \
+  --cpp-module-dir libneupan/build-python/python/Release --display
+python examples/irsim_ackermann.py --backend both \
+  --cpp-module-dir libneupan/build-python/python/Release \
+  --output irsim_ackermann_report.json
+```
 
 Key tuning parameters: `collision_threshold` (hard emergency stop distance), `adjust.d_max` / `d_min` (how close it can get to obstacles), `ref_speed`, and `max_speed`.
 
@@ -142,16 +181,19 @@ DUNE explicitly runs in **float32** to numerically align with PyTorch.
 
 ## Project Status and Roadmap
 
-**Implemented & Tested (Gazebo Differential Drive Simulation):**
+**Implemented with unit-test coverage:**
 
 * Differential drive, rectangular robot, straight line (`line`) reference
+* Ackermann bicycle-model dynamics, bounds, nominal rollout, YAML configuration,
+  and native ROS 2 Ackermann command output
 * DUNE + NRMP + PAN, solved via OSQP
 * ROS 2 (Humble) node, topics compatible with upstream `neupan_ros`
 * A reference global planner (A* → `/initial_path`)
 
 **Roadmap:**
 
-* [ ] Other kinematics adaptation
+* [ ] Omnidirectional kinematics adaptation
+* [ ] Ackermann Gazebo closed-loop validation and Dubins/Reeds-Shepp reference generation
 * [ ] TBD
 
 ## Architecture

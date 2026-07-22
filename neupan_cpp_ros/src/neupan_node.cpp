@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/path.hpp>
@@ -80,6 +81,9 @@ class NeuPANNode : public rclcpp::Node {
         neupan::NeuPANPlanner::fromYaml(config_file, dune_checkpoint));
 
     vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("/neupan_cmd_vel", 10);
+    ackermann_pub_ =
+        create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(
+            "/neupan_cmd_ackermann", 10);
     plan_pub_ = create_publisher<nav_msgs::msg::Path>("/neupan_plan", 10);
     ref_state_pub_ =
         create_publisher<nav_msgs::msg::Path>("/neupan_ref_state", 10);
@@ -175,11 +179,24 @@ class NeuPANNode : public rclcpp::Node {
                            info.min_distance, planner_->collisionThreshold());
 
     geometry_msgs::msg::Twist twist;
+    ackermann_msgs::msg::AckermannDriveStamped ackermann;
+    ackermann.header.stamp = now();
+    ackermann.header.frame_id = base_frame_;
     if (!info.stop && !info.arrive) {
       twist.linear.x = action(0);
-      twist.angular.z = action(1);
+      if (planner_->robot().kinematics == neupan::Kinematics::Acker) {
+        const double steering = action(1);
+        twist.angular.z = action(0) * std::tan(steering) /
+                          planner_->robot().wheelbase;
+        ackermann.drive.speed = action(0);
+        ackermann.drive.steering_angle = steering;
+      } else {
+        twist.angular.z = action(1);
+      }
     }
     vel_pub_->publish(twist);
+    if (planner_->robot().kinematics == neupan::Kinematics::Acker)
+      ackermann_pub_->publish(ackermann);
 
     if (info.opt_s.cols() > 0) plan_pub_->publish(matToPath(info.opt_s));
     if (info.ref_s.cols() > 0) ref_state_pub_->publish(matToPath(info.ref_s));
@@ -380,6 +397,8 @@ class NeuPANNode : public rclcpp::Node {
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
 
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr vel_pub_;
+  rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr
+      ackermann_pub_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr plan_pub_, ref_state_pub_,
       ref_path_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr
